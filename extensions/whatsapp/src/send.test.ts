@@ -144,6 +144,44 @@ describe("web outbound", () => {
     expect(sendMessage).toHaveBeenCalledWith("+1555", "hi", undefined, undefined);
   });
 
+  it("blocks message sends to listenOnly groups before visible egress", async () => {
+    await expect(
+      sendMessageWhatsApp("123@g.us", "hi", {
+        verbose: false,
+        cfg: {
+          channels: {
+            whatsapp: {
+              groups: {
+                "123@g.us": { listenOnly: true },
+              },
+            },
+          },
+        } as never,
+      }),
+    ).rejects.toThrow("listenOnly");
+
+    expect(sendComposingTo).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("allows sends to a translation bucket when a different group is listenOnly", async () => {
+    const result = await sendMessageWhatsApp("456@g.us", "translated", {
+      verbose: false,
+      cfg: {
+        channels: {
+          whatsapp: {
+            groups: {
+              "123@g.us": { listenOnly: true },
+            },
+          },
+        },
+      } as never,
+    });
+
+    expect(result.messageId).toBe("msg123");
+    expect(sendMessage).toHaveBeenCalledWith("456@g.us", "translated", undefined, undefined);
+  });
+
   it("sends newsletter messages via the active listener without composing presence", async () => {
     const result = await sendMessageWhatsApp("120363401234567890@newsletter", "hi", {
       verbose: false,

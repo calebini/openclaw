@@ -21,6 +21,7 @@ import {
   resolveWhatsAppCommandAuthorized,
   resolveWhatsAppInboundPolicy,
 } from "../../inbound-policy.js";
+import { resolveWhatsAppGroupListenOnly } from "../../listen-only.js";
 import { newConnectionId } from "../../reconnect.js";
 import { formatError } from "../../session.js";
 import {
@@ -326,11 +327,19 @@ export async function processMessage(params: {
     return false;
   }
 
+  const sourceListenOnly =
+    params.msg.chatType === "group" &&
+    resolveWhatsAppGroupListenOnly({
+      cfg: params.cfg,
+      groupId: conversationId,
+      accountId: account.accountId,
+    });
+
   // Send ack reaction immediately upon message receipt (post-gating). Callers
   // that do preflight work before processMessage can send it first and set
   // ackAlreadySent so slow STT does not delay user-visible receipt feedback.
   let ackReaction = params.ackReaction ?? null;
-  if (!ackReaction && params.ackAlreadySent !== true) {
+  if (!sourceListenOnly && !ackReaction && params.ackAlreadySent !== true) {
     ackReaction = await maybeSendAckReaction({
       cfg: params.cfg,
       msg: params.msg,
@@ -405,7 +414,7 @@ export async function processMessage(params: {
   );
 
   // Resolve combined conversation system prompt using the group or direct surface.
-  const conversationSystemPrompt =
+  const configuredConversationSystemPrompt =
     params.msg.chatType === "group"
       ? resolveWhatsAppGroupSystemPrompt({
           accountConfig: account,
@@ -415,6 +424,13 @@ export async function processMessage(params: {
           accountConfig: account,
           peerId: dmRouteTarget ?? params.msg.from,
         });
+  const listenOnlySystemPrompt =
+    sourceListenOnly && params.msg.chatType === "group"
+      ? "This WhatsApp group is listenOnly. Never send, react, or otherwise post to this source group. If a workflow requires forwarding or translating, send only to an explicit non-source destination."
+      : undefined;
+  const conversationSystemPrompt = [configuredConversationSystemPrompt, listenOnlySystemPrompt]
+    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .join("\n\n");
 
   const ctxPayload = buildWhatsAppInboundContext({
     bodyForAgent: msgForAgent.body,
@@ -424,7 +440,7 @@ export async function processMessage(params: {
     conversationId,
     groupHistory: visibleGroupHistory,
     groupMemberRoster: params.groupMemberNames.get(params.groupHistoryKey),
-    groupSystemPrompt: conversationSystemPrompt,
+    groupSystemPrompt: conversationSystemPrompt || undefined,
     msg: params.msg,
     rawBody: params.msg.body,
     route: params.route,

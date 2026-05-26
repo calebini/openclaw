@@ -143,10 +143,12 @@ import { processMessage } from "./process-message.js";
 // Helpers
 // ---------------------------------------------------------------------------
 
-function makeAccount(groups: Record<string, { systemPrompt?: string }> = {}): {
+function makeAccount(
+  groups: Record<string, { listenOnly?: boolean; systemPrompt?: string }> = {},
+): {
   accountId: string;
   authDir: string;
-  groups: Record<string, { systemPrompt?: string }>;
+  groups: Record<string, { listenOnly?: boolean; systemPrompt?: string }>;
 } {
   return { accountId: "default", authDir: "/tmp/wa-test-auth", groups };
 }
@@ -245,6 +247,32 @@ describe("processMessage group system prompt wiring", () => {
     await callProcessMessage();
 
     expect(buildContextMock.mock.calls[0][0].groupSystemPrompt).toBe("from config");
+  });
+
+  it("adds listenOnly source instructions to the group system prompt", async () => {
+    resolvePolicyMock.mockReturnValue(
+      makePolicy(makeAccount({ [GROUP_JID]: { listenOnly: true, systemPrompt: "from config" } })),
+    );
+
+    await callProcessMessage({
+      cfg: {
+        channels: {
+          whatsapp: {
+            groups: {
+              [GROUP_JID]: { listenOnly: true },
+            },
+          },
+        },
+      },
+    });
+
+    expect(buildContextMock.mock.calls[0][0].groupSystemPrompt).toContain("from config");
+    expect(buildContextMock.mock.calls[0][0].groupSystemPrompt).toContain(
+      "This WhatsApp group is listenOnly.",
+    );
+    expect(buildContextMock.mock.calls[0][0].groupSystemPrompt).toContain(
+      "send only to an explicit non-source destination",
+    );
   });
 
   it("fires message_received hooks with canonical WhatsApp correlation fields", async () => {

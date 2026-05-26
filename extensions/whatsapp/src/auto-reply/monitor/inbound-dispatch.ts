@@ -1,6 +1,7 @@
 import { deliverInboundReplyWithMessageSendContext } from "openclaw/plugin-sdk/channel-message";
 import { hasVisibleInboundReplyDispatch } from "openclaw/plugin-sdk/inbound-reply-dispatch";
 import type { FinalizedMsgContext } from "openclaw/plugin-sdk/reply-runtime";
+import { resolveWhatsAppGroupListenOnly } from "../../listen-only.js";
 import {
   type DeliverableWhatsAppOutboundPayload,
   normalizeWhatsAppOutboundPayload,
@@ -368,6 +369,7 @@ export async function dispatchWhatsAppBufferedReply(params: {
   context: Record<string, unknown>;
   conversationId: string;
   deliverReply: (params: {
+    cfg: ReturnType<LoadConfigFn>;
     replyResult: ReplyPayload;
     normalizedReplyResult?: DeliverableWhatsAppOutboundPayload<ReplyPayload>;
     msg: WebInboundMsg;
@@ -410,7 +412,14 @@ export async function dispatchWhatsAppBufferedReply(params: {
   const mediaLocalRoots = getAgentScopedMediaLocalRoots(params.cfg, params.route.agentId);
   const sourceReplyChatType =
     typeof params.context.ChatType === "string" ? params.context.ChatType : params.msg.chatType;
-  const sourceReplyDeliveryMode =
+  const sourceListenOnly =
+    params.msg.chatType === "group" &&
+    resolveWhatsAppGroupListenOnly({
+      cfg: params.cfg,
+      groupId: params.msg.from,
+      accountId: params.route.accountId ?? params.msg.accountId,
+    });
+  const configuredSourceReplyDeliveryMode =
     sourceReplyChatType === "group" || sourceReplyChatType === "channel"
       ? resolveChannelMessageSourceReplyDeliveryMode({
           cfg: params.cfg,
@@ -420,6 +429,9 @@ export async function dispatchWhatsAppBufferedReply(params: {
           },
         })
       : undefined;
+  const sourceReplyDeliveryMode = sourceListenOnly
+    ? "automatic"
+    : configuredSourceReplyDeliveryMode;
   const sourceRepliesAreToolOnly = sourceReplyDeliveryMode === "message_tool_only";
   const disableBlockStreaming = sourceRepliesAreToolOnly
     ? true
@@ -436,6 +448,7 @@ export async function dispatchWhatsAppBufferedReply(params: {
       return;
     }
     const delivery = await params.deliverReply({
+      cfg: params.cfg,
       replyResult: normalizedDeliveryPayload,
       normalizedReplyResult: normalizedDeliveryPayload,
       msg: params.msg,
@@ -512,6 +525,21 @@ export async function dispatchWhatsAppBufferedReply(params: {
         if (!reply.hasMedia && !reply.text.trim()) {
           return;
         }
+        if (sourceListenOnly) {
+          params.replyLogger.info(
+            {
+              correlationId: params.msg.id ?? null,
+              connectionId: params.connectionId,
+              conversationId: params.conversationId,
+              chatId: params.msg.chatId,
+              to: params.msg.from,
+              from: params.msg.to,
+              replyKind: info.kind,
+            },
+            "auto-reply suppressed for listenOnly WhatsApp group",
+          );
+          return;
+        }
         if (!reply.hasMedia) {
           logWhatsAppMediaOnlyFlushResult(await mediaOnlyCoalescer.flushAll());
           const durable = await deliverInboundReplyWithMessageSendContext({
@@ -562,7 +590,7 @@ export async function dispatchWhatsAppBufferedReply(params: {
         );
         await deliverNormalizedPayload(normalizedDeliveryPayload, info);
       },
-      onReplyStart: params.msg.sendComposing,
+      onReplyStart: sourceListenOnly ? undefined : params.msg.sendComposing,
       onError: (err, info) => {
         logWhatsAppReplyDeliveryError({
           err,

@@ -631,6 +631,57 @@ describe("whatsapp inbound dispatch", () => {
     });
   });
 
+  it("suppresses automatic source replies for listenOnly groups while keeping dispatch active", async () => {
+    const deliverReply = vi.fn(async () => acceptedDeliveryResult());
+    const rememberSentText = vi.fn();
+    const replyLogger = {
+      ...makeReplyLogger(),
+      info: vi.fn(),
+    };
+
+    await dispatchBufferedReply({
+      cfg: {
+        channels: {
+          whatsapp: {
+            groups: {
+              "123@g.us": { listenOnly: true },
+            },
+          },
+        },
+      } as never,
+      conversationId: "123@g.us",
+      deliverReply,
+      msg: makeMsg({
+        from: "123@g.us",
+        chatId: "123@g.us",
+        chatType: "group",
+      }),
+      rememberSentText,
+      replyLogger: replyLogger as never,
+      route: makeRoute({
+        accountId: "default",
+        sessionKey: "agent:main:whatsapp:group:123@g.us",
+      }),
+    });
+
+    const deliver = getCapturedDeliver();
+    expect(deliver).toBeTypeOf("function");
+    await deliver?.({ text: "final payload" }, { kind: "final" });
+
+    expect(deliverInboundReplyWithMessageSendContextMock).not.toHaveBeenCalled();
+    expect(deliverReply).not.toHaveBeenCalled();
+    expect(rememberSentText).not.toHaveBeenCalled();
+    expect(replyLogger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "123@g.us",
+        chatId: "123@g.us",
+        to: "123@g.us",
+        replyKind: "final",
+      }),
+      "auto-reply suppressed for listenOnly WhatsApp group",
+    );
+  });
+
   it("does not fall back when durable WhatsApp delivery suppresses a send", async () => {
     deliverInboundReplyWithMessageSendContextMock.mockResolvedValueOnce({
       status: "handled_no_send",
@@ -827,6 +878,26 @@ describe("whatsapp inbound dispatch", () => {
     expectRecordFields(requireRecord(getCapturedReplyOptions(), "reply options"), {
       sourceReplyDeliveryMode: "message_tool_only",
       disableBlockStreaming: true,
+    });
+  });
+
+  it("does not advertise current-group message tool delivery for listenOnly WhatsApp groups", async () => {
+    await dispatchBufferedReply({
+      cfg: {
+        channels: {
+          whatsapp: {
+            groups: {
+              "120363000000000000@g.us": { listenOnly: true },
+            },
+          },
+        },
+      } as never,
+      context: { Body: "hi", ChatType: "group" },
+      msg: makeMsg({ from: "120363000000000000@g.us", chatType: "group" }),
+    });
+
+    expectRecordFields(requireRecord(getCapturedReplyOptions(), "reply options"), {
+      sourceReplyDeliveryMode: "automatic",
     });
   });
 
