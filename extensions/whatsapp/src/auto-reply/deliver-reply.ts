@@ -3,7 +3,7 @@ import {
   type MessageReceipt,
   type MessageReceiptSourceResult,
 } from "openclaw/plugin-sdk/channel-outbound";
-import type { MarkdownTableMode } from "openclaw/plugin-sdk/config-contracts";
+import type { MarkdownTableMode, OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { chunkMarkdownTextWithMode, type ChunkMode } from "openclaw/plugin-sdk/reply-chunking";
 import type { ReplyPayload } from "openclaw/plugin-sdk/reply-chunking";
 import {
@@ -13,6 +13,7 @@ import {
 import { logVerbose, shouldLogVerbose } from "openclaw/plugin-sdk/runtime-env";
 import type { WhatsAppSendResult } from "../inbound/send-result.js";
 import { listWhatsAppSendResultMessageIds } from "../inbound/send-result.js";
+import { resolveWhatsAppGroupListenOnly } from "../listen-only.js";
 import { loadWebMedia } from "../media.js";
 import {
   type DeliverableWhatsAppOutboundPayload,
@@ -98,6 +99,7 @@ function markWhatsAppVisibleDeliveryError(error: unknown): unknown {
 }
 
 export async function deliverWebReply(params: {
+  cfg?: OpenClawConfig;
   replyResult: ReplyPayload;
   normalizedReplyResult?: DeliverableWhatsAppOutboundPayload<ReplyPayload>;
   msg: WebInboundMsg;
@@ -131,6 +133,18 @@ export async function deliverWebReply(params: {
   };
   if (isReasoningReplyPayload(replyResult)) {
     whatsappOutboundLog.debug(`Suppressed reasoning payload to ${msg.from}`);
+    return finishDelivery();
+  }
+  if (
+    params.cfg &&
+    msg.chatType === "group" &&
+    resolveWhatsAppGroupListenOnly({
+      cfg: params.cfg,
+      groupId: msg.from,
+      accountId: msg.accountId,
+    })
+  ) {
+    whatsappOutboundLog.info(`Suppressed auto-reply to ${msg.from} (listenOnly)`);
     return finishDelivery();
   }
   const tableMode = params.tableMode ?? "code";

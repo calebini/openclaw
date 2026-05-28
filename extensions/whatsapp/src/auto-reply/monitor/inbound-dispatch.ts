@@ -12,6 +12,7 @@ import { deliverInboundReplyWithMessageSendContext } from "openclaw/plugin-sdk/c
 import { buildInboundHistoryFromEntries } from "openclaw/plugin-sdk/reply-history";
 import type { FinalizedMsgContext } from "openclaw/plugin-sdk/reply-runtime";
 import { normalizeStringEntries } from "openclaw/plugin-sdk/string-coerce-runtime";
+import { resolveWhatsAppGroupListenOnly } from "../../listen-only.js";
 import {
   type DeliverableWhatsAppOutboundPayload,
   normalizeWhatsAppOutboundPayload,
@@ -515,6 +516,7 @@ export async function dispatchWhatsAppBufferedReply(params: {
   context: Record<string, unknown>;
   conversationId: string;
   deliverReply: (params: {
+    cfg: ReturnType<LoadConfigFn>;
     replyResult: ReplyPayload;
     normalizedReplyResult?: DeliverableWhatsAppOutboundPayload<ReplyPayload>;
     msg: WebInboundMsg;
@@ -573,7 +575,14 @@ export async function dispatchWhatsAppBufferedReply(params: {
     typeof params.context.CommandAuthorized === "boolean"
       ? params.context.CommandAuthorized
       : undefined;
-  const sourceReplyDeliveryMode =
+  const sourceListenOnly =
+    params.msg.chatType === "group" &&
+    resolveWhatsAppGroupListenOnly({
+      cfg: params.cfg,
+      groupId: params.msg.from,
+      accountId: params.route.accountId ?? params.msg.accountId,
+    });
+  const configuredSourceReplyDeliveryMode =
     sourceReplyChatType === "group" || sourceReplyChatType === "channel"
       ? resolveChannelMessageSourceReplyDeliveryMode({
           cfg: params.cfg,
@@ -585,6 +594,9 @@ export async function dispatchWhatsAppBufferedReply(params: {
           },
         })
       : undefined;
+  const sourceReplyDeliveryMode = sourceListenOnly
+    ? "automatic"
+    : configuredSourceReplyDeliveryMode;
   const sourceRepliesAreToolOnly = sourceReplyDeliveryMode === "message_tool_only";
   const disableBlockStreaming = sourceRepliesAreToolOnly
     ? true
@@ -601,6 +613,7 @@ export async function dispatchWhatsAppBufferedReply(params: {
       return whatsAppReplyDeliveryVisibility(false);
     }
     const delivery = await params.deliverReply({
+      cfg: params.cfg,
       replyResult: normalizedDeliveryPayload,
       normalizedReplyResult: normalizedDeliveryPayload,
       msg: params.msg,
@@ -682,6 +695,21 @@ export async function dispatchWhatsAppBufferedReply(params: {
         if (!reply.hasMedia && !reply.text.trim()) {
           return whatsAppReplyDeliveryVisibility(false);
         }
+        if (sourceListenOnly) {
+          params.replyLogger.info(
+            {
+              correlationId: params.msg.id ?? null,
+              connectionId: params.connectionId,
+              conversationId: params.conversationId,
+              chatId: params.msg.chatId,
+              to: params.msg.from,
+              from: params.msg.to,
+              replyKind: info.kind,
+            },
+            "auto-reply suppressed for listenOnly WhatsApp group",
+          );
+          return;
+        }
         if (!reply.hasMedia) {
           const flushResult = await mediaOnlyCoalescer.flushAll();
           logWhatsAppMediaOnlyFlushResult(flushResult);
@@ -755,7 +783,7 @@ export async function dispatchWhatsAppBufferedReply(params: {
         logWhatsAppMediaOnlyFlushResult(flushResult);
         return whatsAppReplyDeliveryVisibility(flushResult.delivered > 0);
       },
-      onReplyStart: params.msg.sendComposing,
+      onReplyStart: sourceListenOnly ? undefined : params.msg.sendComposing,
       ...(statusReactionController
         ? {
             onCompactionStart: async () => {

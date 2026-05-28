@@ -18,6 +18,11 @@ import { registerWhatsAppApprovalReactionTargetForOutboundMessage } from "./appr
 import { getRegisteredWhatsAppConnectionController } from "./connection-controller-registry.js";
 import { resolveWhatsAppDocumentFileName } from "./document-filename.js";
 import type { ActiveWebListener, ActiveWebSendOptions } from "./inbound/types.js";
+import {
+  assertWhatsAppGroupEgressAllowed,
+  normalizeWhatsAppListenOnlyGroupId,
+  resolveWhatsAppGroupListenOnly,
+} from "./listen-only.js";
 import { isWhatsAppNewsletterJid } from "./normalize.js";
 import {
   normalizeWhatsAppPayloadText,
@@ -123,6 +128,12 @@ export async function sendMessageWhatsApp(
   const { listener: active, accountId: resolvedAccountId } = requireOutboundActiveWebListener({
     cfg,
     accountId: options.accountId,
+  });
+  assertWhatsAppGroupEgressAllowed({
+    cfg,
+    to,
+    accountId: resolvedAccountId ?? options.accountId,
+    action: "message",
   });
   const account = resolveWhatsAppAccount({
     cfg,
@@ -269,6 +280,18 @@ export async function sendTypingWhatsApp(
     cfg,
     accountId: options.accountId,
   });
+  const groupId = normalizeWhatsAppListenOnlyGroupId(to);
+  if (
+    groupId &&
+    resolveWhatsAppGroupListenOnly({
+      cfg,
+      groupId,
+      accountId: options.accountId,
+    })
+  ) {
+    outboundLog.info(`Suppressed typing indicator -> ${redactIdentifier(groupId)} (listenOnly)`);
+    return;
+  }
   if (!isWhatsAppNewsletterJid(toWhatsappJid(to))) {
     await active.sendComposingTo(to);
   }
@@ -291,6 +314,12 @@ export async function sendReactionWhatsApp(
   const { listener: active } = requireOutboundActiveWebListener({
     cfg,
     accountId: options.accountId,
+  });
+  assertWhatsAppGroupEgressAllowed({
+    cfg,
+    to: chatJid,
+    accountId: options.accountId,
+    action: "reaction",
   });
   const redactedChatJid = redactIdentifier(chatJid);
   const logger = getChildLogger({
@@ -333,6 +362,12 @@ export async function sendPollWhatsApp(
   const { listener: active } = requireOutboundActiveWebListener({
     cfg,
     accountId: options.accountId,
+  });
+  assertWhatsAppGroupEgressAllowed({
+    cfg,
+    to,
+    accountId: options.accountId,
+    action: "poll",
   });
   const redactedTo = redactIdentifier(to);
   const logger = getChildLogger({

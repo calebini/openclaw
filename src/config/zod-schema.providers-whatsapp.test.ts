@@ -40,6 +40,9 @@ describe("WhatsApp prompt config Zod validation", () => {
         "*": {
           systemPrompt: "Default group prompt",
         },
+        "listen-only@g.us": {
+          listenOnly: true,
+        },
       },
       direct: {
         "+15551234567": {
@@ -50,6 +53,7 @@ describe("WhatsApp prompt config Zod validation", () => {
         work: {
           groups: {
             "456@g.us": {
+              listenOnly: false,
               systemPrompt: "Project team",
             },
           },
@@ -66,8 +70,10 @@ describe("WhatsApp prompt config Zod validation", () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.groups?.["*"]?.systemPrompt).toBe("Default group prompt");
+      expect(result.data.groups?.["listen-only@g.us"]?.listenOnly).toBe(true);
       expect(result.data.direct?.["+15551234567"]?.systemPrompt).toBe("Direct VIP");
       expect(result.data.accounts?.work?.groups?.["456@g.us"]?.systemPrompt).toBe("Project team");
+      expect(result.data.accounts?.work?.groups?.["456@g.us"]?.listenOnly).toBe(false);
       expect(result.data.accounts?.work?.direct?.["*"]?.systemPrompt).toBe("Work direct default");
     }
   });

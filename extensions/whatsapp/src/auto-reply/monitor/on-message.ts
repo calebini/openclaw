@@ -8,6 +8,7 @@ import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { resolveWhatsAppAccount } from "../../accounts.js";
 import { resolveWhatsAppGroupSessionRoute } from "../../group-session-key.js";
 import { getPrimaryIdentityId, getSenderIdentity } from "../../identity.js";
+import { resolveWhatsAppGroupListenOnly } from "../../listen-only.js";
 import { normalizeE164 } from "../../text-runtime.js";
 import { buildMentionConfig } from "../mentions.js";
 import type { MentionConfig } from "../mentions.js";
@@ -147,6 +148,13 @@ export function createWebOnMessageHandler(params: {
     const hasAudioBody =
       msg.mediaType?.startsWith("audio/") === true && msg.body === "<media:audio>";
     const canRunEarlyAudioPreflight = msg.chatType === "group" || msg.accessControlPassed === true;
+    const sourceListenOnly =
+      msg.chatType === "group" &&
+      resolveWhatsAppGroupListenOnly({
+        cfg,
+        groupId: conversationId,
+        accountId: route.accountId,
+      });
     let ackAlreadySent = false;
     let ackReaction: AckReactionHandle | null = null;
     let statusReactionController: StatusReactionController | null = null;
@@ -154,6 +162,7 @@ export function createWebOnMessageHandler(params: {
       if (
         preflightAudioTranscript !== undefined ||
         !canRunEarlyAudioPreflight ||
+        sourceListenOnly ||
         !hasAudioBody ||
         !msg.mediaPath
       ) {
